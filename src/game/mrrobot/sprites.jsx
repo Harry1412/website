@@ -719,12 +719,22 @@ export function RobotPlayer() {
         <rect x="83" y="128" width="10" height="44" rx="5" fill="currentColor" />
       </g>
       <rect x="38" y="122" width="44" height="56" rx="10" fill="currentColor" />
+      <g className="mr-bot-backpack">
+        <rect x="42" y="126" width="36" height="46" rx="6" fill="#05080c" opacity="0.9" />
+        <rect x="49" y="132" width="22" height="28" rx="3" fill="currentColor" opacity="0.3" />
+        <rect x="45" y="136" width="4" height="20" rx="2" fill="currentColor" />
+        <rect x="71" y="136" width="4" height="20" rx="2" fill="currentColor" />
+      </g>
       <rect x="48" y="136" width="24" height="12" rx="3" fill="#05080c" opacity="0.4" />
       <rect x="52" y="152" width="16" height="3" rx="1.5" fill="#05080c" opacity="0.3" />
       <rect x="33" y="76" width="54" height="46" rx="12" fill="currentColor" />
-      <rect x="42" y="86" width="36" height="25" rx="5" fill="#05080c" />
-      <circle cx="53" cy="98" r="3.4" fill="currentColor" />
-      <circle cx="67" cy="98" r="3.4" fill="currentColor" />
+      <g className="mr-bot-face">
+        <rect x="42" y="86" width="36" height="25" rx="5" fill="#05080c" />
+        <g className="mr-bot-eyes">
+          <circle cx="53" cy="98" r="3.4" fill="currentColor" />
+          <circle cx="67" cy="98" r="3.4" fill="currentColor" />
+        </g>
+      </g>
       <line x1="60" y1="76" x2="60" y2="62" stroke="currentColor" strokeWidth="3" />
       <circle cx="60" cy="56" r="4.5" fill="currentColor" />
       <rect x="30" y="92" width="4" height="9" rx="2" fill="currentColor" />

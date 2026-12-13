@@ -444,7 +444,11 @@ export default function MrRobotGame({ onExit }) {
         if (el) {
           el.style.left = `${player.x}px`
           el.style.top = `${player.y}px`
-          el.dataset.facing = dx < 0 ? 'left' : dx > 0 ? 'right' : el.dataset.facing || 'right'
+          if (Math.abs(dx) >= Math.abs(dy)) {
+            el.dataset.facing = dx < 0 ? 'left' : 'right'
+          } else {
+            el.dataset.facing = dy < 0 ? 'up' : 'down'
+          }
         }
         if (!movingRef.current) {
           movingRef.current = true
@@ -652,7 +656,7 @@ export default function MrRobotGame({ onExit }) {
               ref={playerElRef}
               style={{ left: `${playerRef.current.x}px`, top: `${playerRef.current.y}px` }}
               data-walking={moving ? 'true' : 'false'}
-              data-facing="right"
+              data-facing="down"
             >
               <span className="mr-player-shadow" aria-hidden="true" />
               <RobotPlayer />

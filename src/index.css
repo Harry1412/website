@@ -1046,59 +1046,176 @@ body {
   width: 42px;
 }
 
-.mr-player[data-walking='true'] .mr-bot-limb--a {
-  animation: mr-leg-a 0.34s steps(2) infinite;
+.mr-bot-limb,
+.mr-bot-arm {
+  transform-box: fill-box;
+  transform-origin: center top;
 }
 
-.mr-player[data-walking='true'] .mr-bot-limb--b {
-  animation: mr-leg-b 0.34s steps(2) infinite;
+.mr-bot-backpack,
+.mr-bot-face,
+.mr-bot-eyes {
+  transition: opacity 0.12s steps(2), transform 0.1s steps(2);
 }
 
-.mr-player[data-walking='true'] .mr-bot-arm--a {
-  animation: mr-arm-a 0.34s steps(2) infinite;
+.mr-bot-backpack {
+  opacity: 0;
 }
 
-.mr-player[data-walking='true'] .mr-bot-arm--b {
-  animation: mr-arm-b 0.34s steps(2) infinite;
+.mr-player[data-facing='up'] .mr-bot-backpack {
+  opacity: 1;
 }
 
-@keyframes mr-leg-a {
+.mr-player[data-facing='up'] .mr-bot-face {
+  opacity: 0;
+}
+
+.mr-player[data-facing='left'] .mr-bot-eyes,
+.mr-player[data-facing='right'] .mr-bot-eyes {
+  transform: translateX(5px);
+}
+
+.mr-player[data-walking='true'][data-facing='left'] .mr-bot-limb--a,
+.mr-player[data-walking='true'][data-facing='right'] .mr-bot-limb--a {
+  animation: mr-leg-side-a 0.34s steps(2) infinite;
+}
+
+.mr-player[data-walking='true'][data-facing='left'] .mr-bot-limb--b,
+.mr-player[data-walking='true'][data-facing='right'] .mr-bot-limb--b {
+  animation: mr-leg-side-b 0.34s steps(2) infinite;
+}
+
+.mr-player[data-walking='true'][data-facing='left'] .mr-bot-arm--a,
+.mr-player[data-walking='true'][data-facing='right'] .mr-bot-arm--a {
+  animation: mr-arm-side-a 0.34s steps(2) infinite;
+}
+
+.mr-player[data-walking='true'][data-facing='left'] .mr-bot-arm--b,
+.mr-player[data-walking='true'][data-facing='right'] .mr-bot-arm--b {
+  animation: mr-arm-side-b 0.34s steps(2) infinite;
+}
+
+.mr-player[data-walking='true'][data-facing='up'] .mr-bot-limb--a,
+.mr-player[data-walking='true'][data-facing='down'] .mr-bot-limb--a {
+  animation: mr-leg-front-a 0.34s steps(2) infinite;
+}
+
+.mr-player[data-walking='true'][data-facing='up'] .mr-bot-limb--b,
+.mr-player[data-walking='true'][data-facing='down'] .mr-bot-limb--b {
+  animation: mr-leg-front-b 0.34s steps(2) infinite;
+}
+
+.mr-player[data-walking='true'][data-facing='up'] .mr-bot-arm--a,
+.mr-player[data-walking='true'][data-facing='down'] .mr-bot-arm--a {
+  animation: mr-arm-front-a 0.34s steps(2) infinite;
+}
+
+.mr-player[data-walking='true'][data-facing='up'] .mr-bot-arm--b,
+.mr-player[data-walking='true'][data-facing='down'] .mr-bot-arm--b {
+  animation: mr-arm-front-b 0.34s steps(2) infinite;
+}
+
+.mr-player[data-walking='true'][data-facing='up'] .mr-bot-svg,
+.mr-player[data-walking='true'][data-facing='down'] .mr-bot-svg {
+  animation: mr-bot-bob 0.34s steps(2) infinite;
+}
+
+@keyframes mr-leg-side-a {
   0%,
   100% {
-    transform: translateY(0);
+    transform: rotate(-16deg);
   }
+
   50% {
-    transform: translateY(-4px);
+    transform: rotate(16deg) translateY(-2px);
   }
 }
 
-@keyframes mr-leg-b {
+@keyframes mr-leg-side-b {
   0%,
   100% {
-    transform: translateY(-4px);
+    transform: rotate(16deg);
   }
+
   50% {
-    transform: translateY(0);
+    transform: rotate(-16deg) translateY(-2px);
   }
 }
 
-@keyframes mr-arm-a {
+@keyframes mr-arm-side-a {
+  0%,
+  100% {
+    transform: rotate(12deg);
+  }
+
+  50% {
+    transform: rotate(-12deg);
+  }
+}
+
+@keyframes mr-arm-side-b {
+  0%,
+  100% {
+    transform: rotate(-12deg);
+  }
+
+  50% {
+    transform: rotate(12deg);
+  }
+}
+
+@keyframes mr-leg-front-a {
+  0%,
+  100% {
+    transform: translateY(0) scaleY(1);
+  }
+
+  50% {
+    transform: translateY(-4px) scaleY(0.94);
+  }
+}
+
+@keyframes mr-leg-front-b {
+  0%,
+  100% {
+    transform: translateY(-4px) scaleY(0.94);
+  }
+
+  50% {
+    transform: translateY(0) scaleY(1);
+  }
+}
+
+@keyframes mr-arm-front-a {
   0%,
   100% {
     transform: translateY(0);
   }
+
   50% {
     transform: translateY(3px);
   }
 }
 
-@keyframes mr-arm-b {
+@keyframes mr-arm-front-b {
   0%,
   100% {
     transform: translateY(3px);
   }
+
   50% {
     transform: translateY(0);
+  }
+}
+
+@keyframes mr-bot-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+
+  50% {
+    transform: translateY(-2px);
   }
 }
 
@@ -3120,6 +3237,7 @@ body {
   .mr-dialogue-caret,
   .mr-player[data-walking='true'] .mr-bot-limb,
   .mr-player[data-walking='true'] .mr-bot-arm,
+  .mr-player[data-walking='true'] .mr-bot-svg,
   .mr-intro,
   .mr-toast,
   .mr-mission,
