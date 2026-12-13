@@ -6,19 +6,6 @@ const UNPACK_TOTAL = UNPACK_RAISE + UNPACK_HOLD + UNPACK_LOWER
 const REACH_DURATION = 0.55
 const WAVE_DURATION = 0.9
 const EASE = (t) => t * t * (3 - 2 * t)
-const FLOOR_CELLS = 3
-const FLOOR_GAP = 4
-const FLOOR_COLORS = [
-  '#ff6b6b',
-  '#ffd93d',
-  '#6bcb77',
-  '#4d96ff',
-  '#6c5ce7',
-  '#ff9f43',
-  '#c780fa',
-  '#4ecdc4',
-  '#ff7eb6',
-]
 
 function limb(ctx, px, py, len, width, ang) {
   ctx.save()
@@ -55,8 +42,6 @@ export class Robot {
     this.wave = 0
     this.waveTime = 0
     this.onWaveDone = null
-    this.showFloor = false
-    this.dance = 0
     this.accent = '#ffffff'
     this.santa = false
   }
@@ -156,17 +141,6 @@ export class Robot {
     } else {
       this.wave = Math.max(0, this.wave - dt / 0.2)
     }
-
-    const f = this.showFloor ? this.floorRect() : null
-    const inFloor =
-      !!f &&
-      this.x >= f.left &&
-      this.x <= f.right &&
-      this.y >= f.top &&
-      this.y <= f.bottom
-    const wantDance = this.state === 'idle' && inFloor
-    if (wantDance) this.dance = Math.min(1, this.dance + dt / 0.25)
-    else this.dance = Math.max(0, this.dance - dt / 0.2)
   }
 
   draw(ctx) {
@@ -186,14 +160,9 @@ export class Robot {
     }
     const shake = unpacking ? Math.sin(performance.now() / 12) * 2 * raise : 0
     const breathe = reaching ? Math.sin(this.clock * 3) * 1.2 : Math.sin(this.clock * 2.2) * 1.4
-    const danceBob = this.dance > 0 ? -Math.abs(Math.sin(this.clock * 9)) * 10 * this.dance : 0
-    const danceTilt = this.dance > 0 ? Math.sin(this.clock * 7) * 0.16 * this.dance : 0
-    const danceArm = this.dance > 0 ? Math.sin(this.clock * 9) * 1.0 * this.dance : 0
-    const bob = (walking ? -Math.abs(Math.sin(this.walkTime * 13)) * 5 : breathe) + danceBob
+    const bob = (walking ? -Math.abs(Math.sin(this.walkTime * 13)) * 5 : breathe)
     const swing = walking ? Math.sin(this.walkTime * 13) : 0
     const stepLift = walking ? Math.abs(Math.sin(this.walkTime * 13)) * 6 : 0
-
-    if (this.showFloor) this.drawFloor(ctx)
 
     ctx.save()
     ctx.translate(this.x, this.y + shake)
@@ -204,41 +173,15 @@ export class Robot {
       stepLift,
       walking,
       raise,
-      danceTilt,
-      danceArm,
     })
 
     ctx.restore()
   }
 
-  floorRect() {
-    const s = 170
-    const left = (this.w - s) / 2
-    const top = this.h * 0.6 - s / 2
-    return { left, top, right: left + s, bottom: top + s }
-  }
-
-  drawFloor(ctx) {
-    const f = this.floorRect()
-    const size = f.right - f.left
-    const cell = (size - FLOOR_GAP * (FLOOR_CELLS - 1)) / FLOOR_CELLS
-    for (let row = 0; row < FLOOR_CELLS; row++) {
-      for (let col = 0; col < FLOOR_CELLS; col++) {
-        const x = f.left + col * (cell + FLOOR_GAP)
-        const y = f.top + row * (cell + FLOOR_GAP)
-        ctx.fillStyle = FLOOR_COLORS[row * FLOOR_CELLS + col]
-        ctx.beginPath()
-        ctx.roundRect(x, y, cell, cell, 6)
-        ctx.fill()
-      }
-    }
-  }
-
   drawActor(ctx, s) {
-    const { bob, swing, stepLift, walking, raise, danceTilt, danceArm } = s
+    const { bob, swing, stepLift, walking, raise } = s
 
     ctx.translate(0, bob)
-    ctx.rotate(danceTilt)
     ctx.scale(this.facing, 1)
 
     ctx.beginPath()
@@ -257,8 +200,8 @@ export class Robot {
     const armSwing = walking ? -swing * 0.45 : 0
     const waveBase = -this.wave * Math.PI * 0.9
     const waveOsc = this.wave * Math.sin(this.clock * 8) * 0.35
-    limb(ctx, -18, -62, 26, 7, armSwing - raise * Math.PI * 0.95 + danceArm)
-    limb(ctx, 18, -62, 26, 7, -armSwing + raise * Math.PI * 0.95 + waveBase + waveOsc - danceArm)
+    limb(ctx, -18, -62, 26, 7, armSwing - raise * Math.PI * 0.95)
+    limb(ctx, 18, -62, 26, 7, -armSwing + raise * Math.PI * 0.95 + waveBase + waveOsc)
 
     ctx.beginPath()
     ctx.roundRect(-10, -30, 20, 8, 3)
@@ -301,15 +244,14 @@ export class Robot {
   }
 
   // santa outfit layered over the usual robot body. runs in the same
-  // transformed space as drawActor, so it inherits bob/tilt/facing.
+  // transformed space as drawActor, so it inherits bob/facing.
   drawSantaSuit(ctx, s) {
     // recompute the same arm angles drawActor uses, since they are local to it
     const armSwing = s.walking ? -s.swing * 0.45 : 0
     const waveBase = -this.wave * Math.PI * 0.9
     const waveOsc = this.wave * Math.sin(this.clock * 8) * 0.35
-    const armL = armSwing - s.raise * Math.PI * 0.95 + s.danceArm
-    const armR =
-      -armSwing + s.raise * Math.PI * 0.95 + waveBase + waveOsc - s.danceArm
+    const armL = armSwing - s.raise * Math.PI * 0.95
+    const armR = -armSwing + s.raise * Math.PI * 0.95 + waveBase + waveOsc
     const legL = s.swing * 0.4
     const legR = -s.swing * 0.4
 

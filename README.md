@@ -2,6 +2,6 @@
 
 # Harry Bromley
 
-A personal website, created in collaboration with opencode.
+A personal website, written with help from a variety of LLMs.
 
 Hosted at [harrybromley.com](https://harrybromley.com).

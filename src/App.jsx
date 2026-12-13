@@ -36,6 +36,8 @@ export default function App() {
   const [accent, setAccent] = useState(ACCENTS[1])
   const [robotOn, setRobotOn] = useState(false)
   const [solved, setSolved] = useState(false)
+  const [gameOpen, setGameOpen] = useState(false)
+  const inGame = route === '/surprise' && solved && gameOpen
   const christmas = isChristmasMode()
   const robotRef = useRef(null)
   const busyRef = useRef(false)
@@ -52,13 +54,8 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    if (robotRef.current) {
-      robotRef.current.showFloor = route === '/surprise' && solved
-    }
-  }, [route, solved])
-
-  useEffect(() => {
     window.scrollTo(0, 0)
+    if (route !== '/surprise') setGameOpen(false)
   }, [route])
 
   const schedule = useCallback((fn, ms) => {
@@ -127,8 +124,13 @@ export default function App() {
     page = (
       <SurprisePage
         solved={solved}
+        playing={inGame}
         onSolve={() => setSolved(true)}
-        robotOn={robotOn}
+        onEnter={() => setGameOpen(true)}
+        onExit={() => {
+          setGameOpen(false)
+          window.scrollTo(0, 0)
+        }}
       />
     )
   else if (route === '/lost') page = <LostPage />
@@ -141,10 +143,10 @@ export default function App() {
       <RobotCanvas
         robotRef={robotRef}
         accent={accent}
-        enabled={robotOn}
+        enabled={robotOn && !inGame}
         christmas={christmas}
       />
-      <main className="page" key={route}>
+      <main className={`page${inGame ? ' page--game' : ''}`} key={route}>
         {page}
       </main>
       <NavBar

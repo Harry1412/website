@@ -1,8 +1,9 @@
 import { useState } from 'react'
+import MrRobotGame from '../game/mrrobot/MrRobotGame'
 
 const VALID_ANSWERS = new Set(['robot', 'a robot'])
 
-export default function SurprisePage({ solved, onSolve, robotOn }) {
+export default function SurprisePage({ solved, playing, onSolve, onEnter, onExit }) {
   const [value, setValue] = useState('')
   const [wrong, setWrong] = useState(false)
   const [attempts, setAttempts] = useState(0)
@@ -18,15 +19,18 @@ export default function SurprisePage({ solved, onSolve, robotOn }) {
     }
   }
 
+  if (playing) return <MrRobotGame onExit={onExit} />
+
   return (
     <section className="panel surprise">
-      <h1>{solved ? 'Correct' : "Don't answer this riddle"}</h1>
+      <h1>{solved ? 'Correct' : "Answer this riddle"}</h1>
       {solved ? (
-        <p className="riddle-solved">
-          {robotOn
-            ? 'The dance floor is unlocked, have fun!'
-            : 'Enable the robot (in the top right) for your reward.'}
-        </p>
+        <div className="riddle-solved">
+          <p>The signal is live. The game is on this page, ready when you are.</p>
+          <button className="riddle-submit riddle-enter" type="button" onClick={onEnter}>
+            Enter the game
+          </button>
+        </div>
       ) : (
         <>
           <p className="riddle">
