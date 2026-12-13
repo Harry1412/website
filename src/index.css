@@ -783,6 +783,89 @@ body {
     #03060a;
 }
 
+.mr-transition {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 50% 45%, rgba(12, 70, 45, 0.35), transparent 62%),
+    #010604;
+  box-shadow: inset 0 0 130px rgba(95, 240, 200, 0.14);
+  pointer-events: auto;
+}
+
+.mr-transition::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: repeating-linear-gradient(
+    0deg,
+    rgba(95, 240, 200, 0.08) 0 1px,
+    transparent 1px 4px
+  );
+  pointer-events: none;
+}
+
+.mr-transition::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    rgba(95, 240, 200, 0.1) 48%,
+    rgba(95, 240, 200, 0.16) 50%,
+    rgba(95, 240, 200, 0.1) 52%,
+    transparent 100%
+  );
+  pointer-events: none;
+}
+
+.mr-matrix-column {
+  position: absolute;
+  top: 0;
+  display: block;
+  width: 16px;
+  margin-left: -8px;
+  color: #5ff0c8;
+  font-size: 13px;
+  line-height: 1.15;
+  text-align: center;
+  white-space: pre;
+  text-shadow:
+    0 0 7px rgba(95, 240, 200, 0.7),
+    0 0 18px rgba(95, 240, 200, 0.2);
+  will-change: transform;
+  animation-name: mr-matrix-fall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  animation-fill-mode: both;
+}
+
+.mr-matrix-column:nth-child(3n) {
+  color: #c4ffd8;
+  text-shadow:
+    0 0 8px rgba(196, 255, 216, 0.8),
+    0 0 20px rgba(95, 240, 200, 0.3);
+}
+
+.mr-matrix-column:nth-child(4n) {
+  color: #2fc78c;
+}
+
+@keyframes mr-matrix-fall {
+  from {
+    transform: translateY(-50%);
+  }
+
+  to {
+    transform: translateY(0);
+  }
+}
+
 .mr-viewport {
   position: absolute;
   inset: 128px 22px 84px;
@@ -2742,6 +2825,17 @@ body {
   .mr-cracker-key {
     height: 28px;
     font-size: 8px;
+  }
+
+  .mr-matrix-column {
+    width: 14px;
+    margin-left: -7px;
+    font-size: 11px;
+    line-height: 1.15;
+  }
+
+  .mr-matrix-column:nth-child(even) {
+    display: none;
   }
 
   .mr-intro-title {

@@ -23,6 +23,36 @@ const PLAYER_HALF_H = 8
 const INTERACT_RADIUS = 78
 const BOUNDS = { x0: 60, y0: 145, x1: 900, y1: 552 }
 
+const MATRIX_GLYPHS = '01ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#$%&*+='
+const MATRIX_COLUMNS = Array.from({ length: 36 }, (_, column) => ({
+  chars: Array.from(
+    { length: 160 },
+    (_, row) => MATRIX_GLYPHS[(column * 11 + row * 7) % MATRIX_GLYPHS.length],
+  ),
+  delay: -0.168 - (column % 9) * 0.441,
+  duration: 3.78 + (column % 4) * 0.42,
+}))
+
+function MatrixTransition() {
+  return (
+    <div className="mr-transition" aria-hidden="true">
+      {MATRIX_COLUMNS.map((column, index) => (
+        <span
+          className="mr-matrix-column"
+          key={index}
+          style={{
+            left: `${((index + 0.5) / MATRIX_COLUMNS.length) * 100}%`,
+            animationDelay: `${column.delay}s`,
+            animationDuration: `${column.duration}s`,
+          }}
+        >
+          {`${column.chars.join('\n')}\n${column.chars.join('\n')}`}
+        </span>
+      ))}
+    </div>
+  )
+}
+
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value))
 }
@@ -126,6 +156,8 @@ export default function MrRobotGame({ onExit }) {
   const movingRef = useRef(false)
   const cameraRef = useRef({ scale: 1, viewW: ROOM_WIDTH, viewH: ROOM_HEIGHT })
   const toastTimer = useRef(0)
+  const transitionTimer = useRef(0)
+  const transitionRef = useRef(false)
 
   const [started, setStarted] = useState(false)
   const [roomIndex, setRoomIndex] = useState(0)
@@ -134,6 +166,7 @@ export default function MrRobotGame({ onExit }) {
   const [active, setActive] = useState(null)
   const [puzzleOpen, setPuzzleOpen] = useState(false)
   const [complete, setComplete] = useState(false)
+  const [transitioning, setTransitioning] = useState(false)
   const [nearby, setNearby] = useState(null)
   const [moving, setMoving] = useState(false)
   const [toast, setToast] = useState(null)
@@ -141,7 +174,7 @@ export default function MrRobotGame({ onExit }) {
   const scene = SCENES[roomIndex]
   const solved = solvedRooms.has(scene.id)
   const found = REQUIRED_CHARACTERS.filter((c) => contacted.has(c.id)).length
-  const modalOpen = !!active || puzzleOpen || complete
+  const modalOpen = !!active || puzzleOpen || complete || transitioning
 
   const showToast = useCallback((text) => {
     setToast({ id: Date.now(), text })
@@ -152,6 +185,7 @@ export default function MrRobotGame({ onExit }) {
   useEffect(
     () => () => {
       clearTimeout(toastTimer.current)
+      clearTimeout(transitionTimer.current)
     },
     [],
   )
@@ -253,12 +287,20 @@ export default function MrRobotGame({ onExit }) {
   }, [scene.id, scene.spawn, placePlayer])
 
   const goToRoom = useCallback((nextIndex) => {
+    if (transitionRef.current) return
+    transitionRef.current = true
+    setTransitioning(true)
     setRoomIndex(clamp(nextIndex, 0, SCENES.length - 1))
     keysRef.current.clear()
     setActive(null)
     setPuzzleOpen(false)
     clearTimeout(toastTimer.current)
     setToast(null)
+    transitionTimer.current = setTimeout(() => {
+      transitionRef.current = false
+      setTransitioning(false)
+      requestAnimationFrame(() => gameRef.current?.focus({ preventScroll: true }))
+    }, 850)
   }, [])
 
   const interact = useCallback(
@@ -432,7 +474,7 @@ export default function MrRobotGame({ onExit }) {
 
   useEffect(() => {
     const down = (e) => {
-      if (active || puzzleOpen) return
+      if (active || puzzleOpen || transitioning) return
       if (!started) {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault()
@@ -474,7 +516,7 @@ export default function MrRobotGame({ onExit }) {
       window.removeEventListener('keyup', up)
       window.removeEventListener('blur', blur)
     }
-  }, [active, complete, interact, nearby, onExit, puzzleOpen, started])
+  }, [active, complete, interact, nearby, onExit, puzzleOpen, started, transitioning])
 
   const begin = useCallback(() => {
     setStarted(true)
@@ -788,6 +830,8 @@ export default function MrRobotGame({ onExit }) {
             </div>
           </div>
         )}
+
+        {transitioning && <MatrixTransition />}
       </div>
     </section>
   )
