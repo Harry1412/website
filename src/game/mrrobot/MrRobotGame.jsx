@@ -245,11 +245,14 @@ export default function MrRobotGame({ onExit }) {
       const { width, height } = viewport.getBoundingClientRect()
       if (!width || !height) return
       // Desktop gets the whole room framed; narrow or short screens fill the
-      // viewport and let the camera follow the player.
+      // viewport and let the camera follow the player. Phones zoom in 1.5x so
+      // the playfield reads clearly and the camera shows about two-thirds of it.
       const compact = width < 900 || height < 460
-      const scale = compact
+      const smallScreen = width <= 720
+      const fitScale = compact
         ? Math.max(width / ROOM_WIDTH, height / ROOM_HEIGHT)
         : Math.min(width / ROOM_WIDTH, height / ROOM_HEIGHT)
+      const scale = fitScale * (smallScreen ? 1.5 : 1)
       cameraRef.current = {
         scale,
         viewW: width / scale,
