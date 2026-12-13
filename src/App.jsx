@@ -125,10 +125,7 @@ export default function App() {
       <SurprisePage
         solved={solved}
         playing={inGame}
-        onSolve={() => {
-          setSolved(true)
-          setGameOpen(true)
-        }}
+        onSolve={() => setSolved(true)}
         onEnter={() => setGameOpen(true)}
         onExit={() => {
           setGameOpen(false)

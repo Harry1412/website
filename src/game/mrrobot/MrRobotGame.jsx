@@ -5,26 +5,35 @@ import {
   useRef,
   useState,
 } from 'react'
-import { BACKDROPS, NEAR_LAYERS } from './backdrops'
-import { CHARACTERS, REQUIRED_CHARACTERS, SCENES } from './scenes'
+import { PuzzleOverlay } from './puzzles'
+import { RoomBackdrop } from './rooms'
+import {
+  CHARACTERS,
+  charactersInRoom,
+  REQUIRED_CHARACTERS,
+  ROOM_HEIGHT,
+  ROOM_WIDTH,
+  SCENES,
+} from './scenes'
 import { RobotPlayer, Sprite } from './sprites'
 
-// Scroll distance per scene, in viewport heights. Higher means a slower walk.
-const TRACK_PER_SCENE = 130
+const PLAYER_SPEED = 330
+const PLAYER_HALF_W = 12
+const PLAYER_HALF_H = 8
+const INTERACT_RADIUS = 78
+const BOUNDS = { x0: 60, y0: 145, x1: 900, y1: 552 }
 
-// Fraction of each scene's scroll segment spent holding still. Without this a
-// single hard flick can carry the camera straight past a character.
-const SCENE_HOLD = 0.62
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value))
+}
 
-function scenePosition(p) {
-  const span = SCENES.length - 1
-  if (span <= 0) return 0
-  const raw = p * span
-  const segment = Math.min(span - 1, Math.floor(raw))
-  const local = raw - segment
-  const travel = Math.max(0, (local - SCENE_HOLD) / (1 - SCENE_HOLD))
-  const eased = travel * travel * (3 - 2 * travel)
-  return segment + eased
+function overlaps(x, y, obstacle) {
+  return (
+    x + PLAYER_HALF_W > obstacle.x &&
+    x - PLAYER_HALF_W < obstacle.x + obstacle.w &&
+    y + PLAYER_HALF_H > obstacle.y &&
+    y - PLAYER_HALF_H < obstacle.y + obstacle.h
+  )
 }
 
 function Dialogue({ character, onClose }) {
@@ -99,9 +108,7 @@ function Dialogue({ character, onClose }) {
         <span className="mr-dialogue-caret" aria-hidden="true" />
       </p>
       <div className="mr-dialogue-foot">
-        <span>
-          {done ? (isLast ? 'end transmission' : 'continue') : 'decrypting'}
-        </span>
+        <span>{done ? (isLast ? 'end transmission' : 'continue') : 'decrypting'}</span>
         <span className="mr-dialogue-key">click / enter</span>
       </div>
     </div>
@@ -110,174 +117,322 @@ function Dialogue({ character, onClose }) {
 
 export default function MrRobotGame({ onExit }) {
   const gameRef = useRef(null)
-  const trackRef = useRef(null)
-  const worldRef = useRef(null)
-  const progressRef = useRef(null)
-  const walkTimer = useRef(0)
-  const feltRef = useRef(false)
+  const viewportRef = useRef(null)
+  const roomRef = useRef(null)
+  const playerElRef = useRef(null)
+  const playerRef = useRef({ ...SCENES[0].spawn })
+  const keysRef = useRef(new Set())
+  const nearbyRef = useRef(null)
+  const movingRef = useRef(false)
+  const cameraRef = useRef({ scale: 1, viewW: ROOM_WIDTH, viewH: ROOM_HEIGHT })
+  const toastTimer = useRef(0)
 
   const [started, setStarted] = useState(false)
-  const [feltScroll, setFeltScroll] = useState(false)
-  const [sceneIndex, setSceneIndex] = useState(0)
-  const [walking, setWalking] = useState(false)
+  const [roomIndex, setRoomIndex] = useState(0)
   const [contacted, setContacted] = useState(() => new Set())
+  const [solvedRooms, setSolvedRooms] = useState(() => new Set())
   const [active, setActive] = useState(null)
+  const [puzzleOpen, setPuzzleOpen] = useState(false)
   const [complete, setComplete] = useState(false)
+  const [nearby, setNearby] = useState(null)
+  const [moving, setMoving] = useState(false)
+  const [toast, setToast] = useState(null)
 
+  const scene = SCENES[roomIndex]
+  const solved = solvedRooms.has(scene.id)
   const found = REQUIRED_CHARACTERS.filter((c) => contacted.has(c.id)).length
+  const modalOpen = !!active || puzzleOpen || complete
 
-  // start at the top of the game before the camera effect records its origin
+  const showToast = useCallback((text) => {
+    setToast({ id: Date.now(), text })
+    clearTimeout(toastTimer.current)
+    toastTimer.current = setTimeout(() => setToast(null), 2600)
+  }, [])
+
+  useEffect(
+    () => () => {
+      clearTimeout(toastTimer.current)
+    },
+    [],
+  )
+
+  // The game fills the viewport under the site nav, so the page itself should
+  // never scroll while it is open.
   useLayoutEffect(() => {
     window.scrollTo(0, 0)
-  }, [])
-
-  // Locking the body (not <html>) freezes scrolling while keeping the sticky
-  // stage stuck. Setting overflow on <html> would unstick it.
-  useEffect(() => {
-    const locked = !started || !!active || complete
     const previous = document.body.style.overflow
-    if (locked) document.body.style.overflow = 'hidden'
-    const raf = requestAnimationFrame(() => {
-      window.dispatchEvent(new Event('resize'))
-    })
+    document.body.style.overflow = 'hidden'
     return () => {
-      cancelAnimationFrame(raf)
       document.body.style.overflow = previous
     }
-  }, [started, active, complete])
+  }, [])
 
-  // map the page's own scroll to the horizontal camera position
   useLayoutEffect(() => {
     const section = gameRef.current
-    const track = trackRef.current
-    const world = worldRef.current
-    if (!section || !track || !world) return undefined
-
+    if (!section) return undefined
     const nav = document.querySelector('.nav')
-    let navH = 0
-    let frame = 0
-    let lastY = window.scrollY
-    let moving = false
-
-    const syncNav = () => {
-      const navHeight = nav
-        ? Math.round(nav.getBoundingClientRect().height)
-        : 56
-      const lights = nav?.querySelector('.xmas-lights')
-      const next = navHeight + (lights ? lights.offsetHeight : 0)
-      if (next !== navH) {
-        navH = next
-        section.style.setProperty('--nav-h', `${navH}px`)
-      }
+    const measure = () => {
+      if (!nav) return
+      const lights = nav.querySelector('.xmas-lights')
+      const height = Math.round(nav.getBoundingClientRect().height + (lights?.offsetHeight || 0))
+      section.style.setProperty('--nav-h', `${height}px`)
     }
-
-    const apply = () => {
-      frame = 0
-      const sectionTop = section.getBoundingClientRect().top + window.scrollY
-      const distance = track.offsetHeight
-      const p =
-        distance > 0
-          ? Math.min(1, Math.max(0, (window.scrollY - sectionTop) / distance))
-          : 0
-      const pos = scenePosition(p)
-      const camX = pos * section.clientWidth
-      world.style.transform = `translate3d(${-camX}px, 0, 0)`
-      if (progressRef.current) {
-        progressRef.current.style.transform = `scaleX(${p})`
-      }
-
-      for (let i = 0; i < world.children.length; i++) {
-        const local = Math.max(-1, Math.min(1, pos - i))
-        world.children[i].style.setProperty('--px', String(local))
-      }
-
-      const next = Math.round(pos)
-      setSceneIndex((prev) => (prev === next ? prev : next))
-
-      if (Math.abs(window.scrollY - lastY) > 0.5) {
-        if (!feltRef.current) {
-          feltRef.current = true
-          setFeltScroll(true)
-        }
-        if (!moving) {
-          moving = true
-          setWalking(true)
-        }
-        clearTimeout(walkTimer.current)
-        walkTimer.current = setTimeout(() => {
-          moving = false
-          setWalking(false)
-        }, 150)
-      }
-      lastY = window.scrollY
-    }
-
-    const onScroll = () => {
-      if (frame) return
-      frame = requestAnimationFrame(apply)
-    }
-
-    syncNav()
-    apply()
-    window.addEventListener('scroll', onScroll, { passive: true })
-    window.addEventListener('resize', onScroll)
+    measure()
     const observer =
-      typeof ResizeObserver !== 'undefined'
-        ? new ResizeObserver(() => {
-            syncNav()
-            onScroll()
-          })
-        : null
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null
     if (observer && nav) observer.observe(nav)
+    window.addEventListener('resize', measure)
     return () => {
-      window.removeEventListener('scroll', onScroll)
-      window.removeEventListener('resize', onScroll)
+      window.removeEventListener('resize', measure)
       if (observer) observer.disconnect()
-      if (frame) cancelAnimationFrame(frame)
-      clearTimeout(walkTimer.current)
     }
   }, [])
 
-  const goToScene = useCallback((index) => {
-    const section = gameRef.current
-    const track = trackRef.current
-    if (!section || !track) return
-    const span = Math.max(1, SCENES.length - 1)
-    const clamped = Math.max(0, Math.min(SCENES.length - 1, index))
-    const top = section.getBoundingClientRect().top + window.scrollY
-    window.scrollTo({
-      top: top + (clamped / span) * track.offsetHeight,
-      behavior: 'smooth',
+  const updateCamera = useCallback(() => {
+    const room = roomRef.current
+    if (!room) return
+    const { scale, viewW, viewH } = cameraRef.current
+    const player = playerRef.current
+    const camX =
+      viewW >= ROOM_WIDTH
+        ? (ROOM_WIDTH - viewW) / 2
+        : clamp(player.x - viewW / 2, 0, ROOM_WIDTH - viewW)
+    const camY =
+      viewH >= ROOM_HEIGHT
+        ? (ROOM_HEIGHT - viewH) / 2
+        : clamp(player.y - viewH / 2, 0, ROOM_HEIGHT - viewH)
+    room.style.transform = `translate3d(${-camX * scale}px, ${-camY * scale}px, 0) scale(${scale})`
+  }, [])
+
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current
+    if (!viewport) return undefined
+    const fit = () => {
+      const { width, height } = viewport.getBoundingClientRect()
+      if (!width || !height) return
+      // Desktop gets the whole room framed; narrow or short screens fill the
+      // viewport and let the camera follow the player.
+      const compact = width < 900 || height < 460
+      const scale = compact
+        ? Math.max(width / ROOM_WIDTH, height / ROOM_HEIGHT)
+        : Math.min(width / ROOM_WIDTH, height / ROOM_HEIGHT)
+      cameraRef.current = {
+        scale,
+        viewW: width / scale,
+        viewH: height / scale,
+      }
+      updateCamera()
+    }
+    fit()
+    const observer =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(fit) : null
+    observer?.observe(viewport)
+    window.addEventListener('resize', fit)
+    return () => {
+      window.removeEventListener('resize', fit)
+      observer?.disconnect()
+    }
+  }, [updateCamera, roomIndex])
+
+  const placePlayer = useCallback(() => {
+    const el = playerElRef.current
+    if (!el) return
+    el.style.left = `${playerRef.current.x}px`
+    el.style.top = `${playerRef.current.y}px`
+    updateCamera()
+  }, [updateCamera])
+
+  useLayoutEffect(() => {
+    playerRef.current = { ...scene.spawn }
+    keysRef.current.clear()
+    nearbyRef.current = null
+    movingRef.current = false
+    setNearby(null)
+    setMoving(false)
+    placePlayer()
+  }, [scene.id, scene.spawn, placePlayer])
+
+  const goToRoom = useCallback((nextIndex) => {
+    setRoomIndex(clamp(nextIndex, 0, SCENES.length - 1))
+    keysRef.current.clear()
+    setActive(null)
+    setPuzzleOpen(false)
+    clearTimeout(toastTimer.current)
+    setToast(null)
+  }, [])
+
+  const interact = useCallback(
+    (target = nearby) => {
+      if (!target) {
+        showToast('Nothing in reach.')
+        return
+      }
+      if (target.type === 'npc') {
+        setActive(target.character)
+        keysRef.current.clear()
+        return
+      }
+      if (target.type === 'puzzle') {
+        setPuzzleOpen(true)
+        keysRef.current.clear()
+        return
+      }
+      if (target.type === 'entry') {
+        if (roomIndex === 0) {
+          showToast('The signal starts here.')
+          return
+        }
+        goToRoom(roomIndex - 1)
+        return
+      }
+      if (!solved) {
+        showToast(`Locked. ${scene.objective}`)
+        return
+      }
+      if (roomIndex === SCENES.length - 1) {
+        setComplete(true)
+        keysRef.current.clear()
+        return
+      }
+      goToRoom(roomIndex + 1)
+    },
+    [goToRoom, nearby, roomIndex, scene.objective, showToast, solved],
+  )
+
+  const getNearby = useCallback(() => {
+    const player = playerRef.current
+    const candidates = charactersInRoom(scene.id).map((character) => ({
+      key: `npc-${character.id}`,
+      type: 'npc',
+      x: character.x,
+      y: character.y,
+      character,
+      label: `Talk to ${character.name}`,
+    }))
+    if (!solved) {
+      candidates.push({
+        key: 'puzzle',
+        type: 'puzzle',
+        x: scene.puzzle.x,
+        y: scene.puzzle.y,
+        label: scene.puzzle.label,
+      })
+    }
+    candidates.push({
+      key: 'exit',
+      type: 'exit',
+      x: scene.exit.x,
+      y: scene.exit.y,
+      label: solved ? `Enter ${scene.exitTo}` : 'Locked exit',
     })
-  }, [])
-
-  // A single huge wheel event can cross several scenes before the camera
-  // repaints. Cap those gestures inside the game so nobody is skipped.
-  useEffect(() => {
-    if (!started || complete) return undefined
-    const onWheel = (e) => {
-      if (active || e.ctrlKey) return
-      if (Math.abs(e.deltaY) <= 400) return
-      const section = gameRef.current
-      if (!section) return
-      const rect = section.getBoundingClientRect()
-      const navH =
-        parseFloat(
-          getComputedStyle(section).getPropertyValue('--nav-h'),
-        ) || 0
-      const inGame =
-        rect.top <= navH + 1 && rect.bottom >= window.innerHeight
-      if (!inGame) return
-      e.preventDefault()
-      window.scrollBy(0, Math.sign(e.deltaY) * window.innerHeight * 0.55)
+    if (roomIndex > 0) {
+      candidates.push({
+        key: 'entry',
+        type: 'entry',
+        x: scene.entry.x,
+        y: scene.entry.y,
+        label: `Back to ${SCENES[roomIndex - 1].title}`,
+      })
     }
-    window.addEventListener('wheel', onWheel, { passive: false })
-    return () => window.removeEventListener('wheel', onWheel)
-  }, [started, active, complete])
+    let nearest = null
+    let distance = INTERACT_RADIUS
+    for (const candidate of candidates) {
+      const d = Math.hypot(candidate.x - player.x, candidate.y - player.y)
+      if (d <= distance) {
+        distance = d
+        nearest = candidate
+      }
+    }
+    return nearest
+  }, [roomIndex, scene, solved])
 
   useEffect(() => {
-    const onKey = (e) => {
-      if (active) return
+    const el = playerElRef.current
+    if (el) {
+      el.style.left = `${playerRef.current.x}px`
+      el.style.top = `${playerRef.current.y}px`
+    }
+    updateCamera()
+    const next = getNearby()
+    if (next?.key !== nearbyRef.current?.key) {
+      nearbyRef.current = next
+      setNearby(next)
+    }
+  }, [getNearby, updateCamera])
+
+  useEffect(() => {
+    if (!started || modalOpen) return undefined
+    let frame = 0
+    let last = performance.now()
+
+    const step = (now) => {
+      const dt = Math.min(0.045, Math.max(0, (now - last) / 1000))
+      last = now
+      const keys = keysRef.current
+      let dx = 0
+      let dy = 0
+      if (keys.has('w') || keys.has('arrowup')) dy -= 1
+      if (keys.has('s') || keys.has('arrowdown')) dy += 1
+      if (keys.has('a') || keys.has('arrowleft')) dx -= 1
+      if (keys.has('d') || keys.has('arrowright')) dx += 1
+
+      if (dx || dy) {
+        const length = Math.hypot(dx, dy)
+        dx /= length
+        dy /= length
+        const amount = PLAYER_SPEED * dt
+        const player = playerRef.current
+        const nextX = clamp(
+          player.x + dx * amount,
+          BOUNDS.x0 + PLAYER_HALF_W,
+          BOUNDS.x1 - PLAYER_HALF_W,
+        )
+        if (!scene.obstacles.some((obstacle) => overlaps(nextX, player.y, obstacle))) {
+          player.x = nextX
+        }
+        const nextY = clamp(
+          player.y + dy * amount,
+          BOUNDS.y0 + PLAYER_HALF_H,
+          BOUNDS.y1 - PLAYER_HALF_H,
+        )
+        if (!scene.obstacles.some((obstacle) => overlaps(player.x, nextY, obstacle))) {
+          player.y = nextY
+        }
+        const el = playerElRef.current
+        if (el) {
+          el.style.left = `${player.x}px`
+          el.style.top = `${player.y}px`
+          el.dataset.facing = dx < 0 ? 'left' : dx > 0 ? 'right' : el.dataset.facing || 'right'
+        }
+        if (!movingRef.current) {
+          movingRef.current = true
+          setMoving(true)
+        }
+        updateCamera()
+      } else if (movingRef.current) {
+        movingRef.current = false
+        setMoving(false)
+      }
+
+      const nextNearby = getNearby()
+      if (
+        nextNearby?.key !== nearbyRef.current?.key ||
+        nextNearby?.label !== nearbyRef.current?.label
+      ) {
+        nearbyRef.current = nextNearby
+        setNearby(nextNearby)
+      }
+
+      frame = requestAnimationFrame(step)
+    }
+
+    frame = requestAnimationFrame(step)
+    return () => cancelAnimationFrame(frame)
+  }, [getNearby, modalOpen, scene.obstacles, started, updateCamera])
+
+  useEffect(() => {
+    const down = (e) => {
+      if (active || puzzleOpen) return
       if (!started) {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault()
@@ -287,39 +442,43 @@ export default function MrRobotGame({ onExit }) {
         }
         return
       }
-      if (e.key === 'Escape') {
-        if (complete) setComplete(false)
-        else onExit()
+      if (complete) {
+        if (e.key === 'Escape') setComplete(false)
         return
       }
-      if (complete) return
-      const pageStep = window.innerHeight * 0.75
-      if (e.key === 'ArrowDown' || e.key === 'ArrowRight' || e.key === ' ') {
+      const key = e.key.toLowerCase()
+      if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) {
         e.preventDefault()
-        window.scrollBy({
-          top: e.key === ' ' ? pageStep : 140,
-          behavior: 'smooth',
-        })
-      } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
+        keysRef.current.add(key)
+        return
+      }
+      if (key === 'e' || key === 'enter' || key === ' ') {
         e.preventDefault()
-        window.scrollBy({ top: -140, behavior: 'smooth' })
-      } else if (e.key === 'PageDown' || e.key === 'PageUp') {
+        interact(nearby)
+        return
+      }
+      if (key === 'escape') {
         e.preventDefault()
-        window.scrollBy({
-          top: (e.key === 'PageDown' ? 1 : -1) * window.innerHeight * 0.6,
-          behavior: 'smooth',
-        })
+        onExit()
       }
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [active, started, complete, onExit])
+    const up = (e) => {
+      keysRef.current.delete(e.key.toLowerCase())
+    }
+    const blur = () => keysRef.current.clear()
+    window.addEventListener('keydown', down)
+    window.addEventListener('keyup', up)
+    window.addEventListener('blur', blur)
+    return () => {
+      window.removeEventListener('keydown', down)
+      window.removeEventListener('keyup', up)
+      window.removeEventListener('blur', blur)
+    }
+  }, [active, complete, interact, nearby, onExit, puzzleOpen, started])
 
   const begin = useCallback(() => {
     setStarted(true)
-    requestAnimationFrame(() => {
-      gameRef.current?.focus({ preventScroll: true })
-    })
+    requestAnimationFrame(() => gameRef.current?.focus({ preventScroll: true }))
   }, [])
 
   const closeDialogue = useCallback(() => {
@@ -327,74 +486,146 @@ export default function MrRobotGame({ onExit }) {
     const character = active
     setActive(null)
     if (contacted.has(character.id)) return
-    const next = new Set(contacted)
-    next.add(character.id)
-    setContacted(next)
-    if (
-      !character.optional &&
-      REQUIRED_CHARACTERS.every((c) => next.has(c.id))
-    ) {
-      setComplete(true)
-    }
-  }, [active, contacted])
+    setContacted((current) => {
+      if (current.has(character.id)) return current
+      const next = new Set(current)
+      next.add(character.id)
+      if (
+        !character.optional &&
+        REQUIRED_CHARACTERS.every((required) => next.has(required.id))
+      ) {
+        showToast('All signals found. Every voice heard.')
+      }
+      return next
+    })
+  }, [active, contacted, showToast])
 
-  const scene = SCENES[sceneIndex]
+  const solveRoom = useCallback(() => {
+    setSolvedRooms((current) => {
+      if (current.has(scene.id)) return current
+      const next = new Set(current)
+      next.add(scene.id)
+      return next
+    })
+    showToast('Lock bypassed. The next door is open.')
+  }, [scene.id, showToast])
+
+  const closePuzzle = useCallback(() => {
+    setPuzzleOpen(false)
+    keysRef.current.clear()
+    requestAnimationFrame(() => gameRef.current?.focus({ preventScroll: true }))
+  }, [])
+
+  const doorTarget = (type) => ({
+    type,
+    x: type === 'entry' ? scene.entry.x : scene.exit.x,
+    y: type === 'entry' ? scene.entry.y : scene.exit.y,
+  })
+
+  const puzzleTarget = {
+    type: 'puzzle',
+    x: scene.puzzle.x,
+    y: scene.puzzle.y,
+  }
+
+  const roomCharacters = charactersInRoom(scene.id)
 
   return (
     <section
-      className={`mr-game${active ? ' is-talking' : ''}`}
+      className={`mr-game${modalOpen ? ' is-modal' : ''}`}
+      data-tone={scene.tone}
+      data-room={scene.id}
       ref={gameRef}
       tabIndex={-1}
       role="region"
       aria-label="Mr. Robot game"
     >
       <div className="mr-stage">
-        <div className="mr-world" ref={worldRef}>
-          {SCENES.map((s) => (
-            <section
-              key={s.id}
-              className="mr-scene"
-              data-tone={s.tone}
-              style={{ '--px': 0 }}
-            >
-              <div className="mr-sky" />
-              <div className="mr-far">{BACKDROPS[s.id]}</div>
-              <div className="mr-floor" />
-              {CHARACTERS.filter((c) => c.scene === s.id).map((c) => {
-                const met = contacted.has(c.id)
-                return (
-                  <button
-                    key={c.id}
-                    type="button"
-                    className={`mr-character${met ? ' is-met' : ''}`}
-                    data-size={c.size || 'md'}
-                    style={{ left: `${c.x}%` }}
-                    onClick={() => setActive(c)}
-                    aria-label={`Talk to ${c.name}`}
-                  >
-                    <span className="mr-char-tag">{c.name}</span>
-                    <span className="mr-char-cue" aria-hidden="true">
-                      {met ? 'met' : 'talk'}
-                    </span>
-                    <Sprite name={c.sprite} />
-                  </button>
-                )
-              })}
-              {NEAR_LAYERS[s.id] && (
-                <div className="mr-near">{NEAR_LAYERS[s.id]}</div>
-              )}
-            </section>
-          ))}
-        </div>
+        <div className="mr-viewport" ref={viewportRef}>
+          <div className="mr-room" key={scene.id} ref={roomRef}>
+            <RoomBackdrop room={scene.id} />
 
-        <div className="mr-player" data-walking={walking ? 'true' : 'false'}>
-          <RobotPlayer />
+            {roomCharacters.map((character) => {
+              const met = contacted.has(character.id)
+              const isNear = nearby?.type === 'npc' && nearby.character.id === character.id
+              return (
+                <button
+                  key={character.id}
+                  type="button"
+                  className={`mr-actor${met ? ' is-met' : ''}${isNear ? ' is-near' : ''}`}
+                  data-size={character.size || 'md'}
+                  style={{ left: `${character.x}px`, top: `${character.y}px` }}
+                  onClick={() => {
+                    if (isNear) interact({ type: 'npc', character })
+                    else showToast(`Walk closer to ${character.name}.`)
+                  }}
+                  aria-label={`Talk to ${character.name}`}
+                >
+                  <span className="mr-actor-shadow" aria-hidden="true" />
+                  <span className="mr-actor-tag">{character.name}</span>
+                  <Sprite name={character.sprite} />
+                </button>
+              )
+            })}
+
+            {!solved && (
+              <button
+                type="button"
+                className="mr-hotspot"
+                style={{ left: `${scene.puzzle.x}px`, top: `${scene.puzzle.y}px` }}
+                onClick={() => interact(puzzleTarget)}
+                aria-label={`Use ${scene.puzzle.label}`}
+              >
+                <span className="mr-hotspot-icon">!</span>
+                <span className="mr-hotspot-label">{scene.puzzle.label}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              className={`mr-door mr-door--exit${solved ? ' is-open' : ' is-locked'}`}
+              style={{ left: `${scene.exit.x}px`, top: `${scene.exit.y}px` }}
+              onClick={() => interact(doorTarget('exit'))}
+              aria-label={solved ? `Exit to ${scene.exitTo}` : `Locked exit to ${scene.exitTo}`}
+            >
+              <span className="mr-door-led" aria-hidden="true" />
+              <span className="mr-door-label">{solved ? 'OPEN' : 'LOCKED'}</span>
+            </button>
+
+            {roomIndex > 0 && (
+              <button
+                type="button"
+                className="mr-door mr-door--entry"
+                style={{ left: `${scene.entry.x}px`, top: `${scene.entry.y}px` }}
+                onClick={() => interact(doorTarget('entry'))}
+                aria-label={`Back to ${SCENES[roomIndex - 1].title}`}
+              >
+                <span className="mr-door-led" aria-hidden="true" />
+                <span className="mr-door-label">BACK</span>
+              </button>
+            )}
+
+            <div
+              className="mr-player"
+              ref={playerElRef}
+              style={{ left: `${playerRef.current.x}px`, top: `${playerRef.current.y}px` }}
+              data-walking={moving ? 'true' : 'false'}
+              data-facing="right"
+            >
+              <span className="mr-player-shadow" aria-hidden="true" />
+              <RobotPlayer />
+            </div>
+          </div>
+          <div className="mr-scanlines" aria-hidden="true" />
+          <div className="mr-vignette" aria-hidden="true" />
         </div>
 
         <div className="mr-hud">
           <div className="mr-hud-top">
             <div className="mr-brand">
-              <p className="mr-brand-kicker">fsociety // field prototype</p>
+              <p className="mr-brand-kicker">
+                fsociety // room {scene.chapter} / {String(SCENES.length).padStart(2, '0')}
+              </p>
               <h1 className="mr-brand-title" data-text="HELLO FRIEND">
                 HELLO FRIEND
               </h1>
@@ -408,10 +639,10 @@ export default function MrRobotGame({ onExit }) {
                 role="img"
                 aria-label={`Signal ${found} of ${REQUIRED_CHARACTERS.length}`}
               >
-                {REQUIRED_CHARACTERS.map((c) => (
+                {REQUIRED_CHARACTERS.map((character) => (
                   <span
-                    key={c.id}
-                    className={`mr-signal-block${contacted.has(c.id) ? ' is-on' : ''}`}
+                    key={character.id}
+                    className={`mr-signal-block${contacted.has(character.id) ? ' is-on' : ''}`}
                   />
                 ))}
               </div>
@@ -421,57 +652,93 @@ export default function MrRobotGame({ onExit }) {
             </div>
           </div>
 
+          <div className="mr-mission" key={scene.id}>
+            <p className="mr-mission-label">{solved ? 'door open' : 'task'}</p>
+            <p className="mr-mission-text">
+              {solved ? scene.solvedObjective : scene.objective}
+            </p>
+          </div>
+
           <div className="mr-hud-bottom">
-            <div className="mr-place" key={scene.id}>
+            <div className="mr-place">
               <p className="mr-place-line">
                 <span className="mr-place-chapter">{scene.chapter}</span>
                 <span className="mr-place-title">{scene.title}</span>
               </p>
               <p className="mr-place-where">{scene.place}</p>
             </div>
-            <div className="mr-hud-bottom-right">
-              {started && !feltScroll && (
-                <p className="mr-scrollhint">
-                  scroll to walk
-                  <span className="mr-scrollhint-arrow" aria-hidden="true">
-                    ↓
-                  </span>
-                </p>
-              )}
-              {started && !active && !complete && (
-                <div className="mr-scene-nav">
-                  <button
-                    type="button"
-                    className="mr-scene-step"
-                    onClick={() => goToScene(sceneIndex - 1)}
-                    disabled={sceneIndex <= 0}
-                    aria-label="Previous scene"
-                  >
-                    ↑
-                  </button>
-                  <span className="mr-scene-count" aria-live="polite">
-                    {String(sceneIndex + 1).padStart(2, '0')} /{' '}
-                    {String(SCENES.length).padStart(2, '0')}
-                  </span>
-                  <button
-                    type="button"
-                    className="mr-scene-step"
-                    onClick={() => goToScene(sceneIndex + 1)}
-                    disabled={sceneIndex >= SCENES.length - 1}
-                    aria-label="Next scene"
-                  >
-                    ↓
-                  </button>
-                </div>
-              )}
+            <div className="mr-controls" aria-hidden="true">
+              <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move</span>
+              <span><kbd>E</kbd> interact</span>
             </div>
           </div>
-          <div className="mr-progress" aria-hidden="true">
-            <div className="mr-progress-fill" ref={progressRef} />
+
+          <div className="mr-room-progress" aria-hidden="true">
+            {SCENES.map((room, index) => (
+              <span
+                key={room.id}
+                className={`mr-room-pip${solvedRooms.has(room.id) ? ' is-done' : ''}${index === roomIndex ? ' is-current' : ''}`}
+              />
+            ))}
           </div>
         </div>
 
+        {nearby && !modalOpen && (
+          <div className="mr-prompt" role="status">
+            <span className="mr-prompt-key">E</span>
+            <span>{nearby.label}</span>
+          </div>
+        )}
+
+        {toast && (
+          <div className="mr-toast" role="status" key={toast.id}>
+            {toast.text}
+          </div>
+        )}
+
+        <div className="mr-touch" aria-label="Touch controls">
+          <div className="mr-dpad">
+            <button type="button" className="mr-dpad-btn mr-dpad-up" aria-label="Move up"
+              onPointerDown={(e) => { e.preventDefault(); keysRef.current.add('w') }}
+              onPointerUp={() => keysRef.current.delete('w')}
+              onPointerLeave={() => keysRef.current.delete('w')}
+              onPointerCancel={() => keysRef.current.delete('w')}
+            >↑</button>
+            <button type="button" className="mr-dpad-btn mr-dpad-left" aria-label="Move left"
+              onPointerDown={(e) => { e.preventDefault(); keysRef.current.add('a') }}
+              onPointerUp={() => keysRef.current.delete('a')}
+              onPointerLeave={() => keysRef.current.delete('a')}
+              onPointerCancel={() => keysRef.current.delete('a')}
+            >←</button>
+            <button type="button" className="mr-dpad-btn mr-dpad-down" aria-label="Move down"
+              onPointerDown={(e) => { e.preventDefault(); keysRef.current.add('s') }}
+              onPointerUp={() => keysRef.current.delete('s')}
+              onPointerLeave={() => keysRef.current.delete('s')}
+              onPointerCancel={() => keysRef.current.delete('s')}
+            >↓</button>
+            <button type="button" className="mr-dpad-btn mr-dpad-right" aria-label="Move right"
+              onPointerDown={(e) => { e.preventDefault(); keysRef.current.add('d') }}
+              onPointerUp={() => keysRef.current.delete('d')}
+              onPointerLeave={() => keysRef.current.delete('d')}
+              onPointerCancel={() => keysRef.current.delete('d')}
+            >→</button>
+          </div>
+          <button
+            type="button"
+            className="mr-action"
+            onClick={() => interact(nearby)}
+            aria-label="Interact"
+          >
+            <span>A</span>
+            <small>act</small>
+          </button>
+        </div>
+
         {active && <Dialogue character={active} onClose={closeDialogue} />}
+
+        {puzzleOpen && (
+          <PuzzleOverlay scene={scene} onSolve={solveRoom} onClose={closePuzzle} />
+        )}
 
         {!started && (
           <div className="mr-intro">
@@ -479,17 +746,19 @@ export default function MrRobotGame({ onExit }) {
               <p className="mr-intro-kicker">access granted // fsociety</p>
               <h2 className="mr-intro-title">Hello Friend</h2>
               <p className="mr-intro-sub">
-                Scroll or swipe to explore the world.
+                Six rooms. Six locks. Move with WASD or the arrow keys, press E
+                to interact, and solve each room to open the next door.
               </p>
+              <div className="mr-key-guide" aria-hidden="true">
+                <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move</span>
+                <span><kbd>E</kbd> talk / use</span>
+              </div>
+              <p className="mr-intro-mobile">On a phone, use the D-pad and A button.</p>
               <div className="mr-intro-actions">
                 <button type="button" className="mr-begin" onClick={begin}>
                   begin
                 </button>
-                <button
-                  type="button"
-                  className="mr-exit mr-exit--large"
-                  onClick={onExit}
-                >
+                <button type="button" className="mr-exit mr-exit--large" onClick={onExit}>
                   leave
                 </button>
               </div>
@@ -498,33 +767,21 @@ export default function MrRobotGame({ onExit }) {
         )}
 
         {complete && (
-          <div
-            className="mr-intro mr-complete"
-            role="dialog"
-            aria-labelledby="mr-complete-title"
-          >
+          <div className="mr-intro mr-complete" role="dialog" aria-labelledby="mr-complete-title">
             <div className="mr-intro-card">
               <p className="mr-intro-kicker">signal assembled</p>
               <h2 className="mr-intro-title" id="mr-complete-title">
-                WE ARE FSOCIETY.
+                Bonsoir, friend
               </h2>
               <p className="mr-intro-sub">
-                You spoke to everyone. The world is exactly where you left it —
-                only now you can see the wiring.
+                You left every door open. You spoke to {found} of{' '}
+                {REQUIRED_CHARACTERS.length} people.
               </p>
               <div className="mr-complete-actions">
-                <button
-                  type="button"
-                  className="mr-begin"
-                  onClick={() => setComplete(false)}
-                >
-                  keep walking
+                <button type="button" className="mr-begin" onClick={() => setComplete(false)}>
+                  keep exploring
                 </button>
-                <button
-                  type="button"
-                  className="mr-exit mr-exit--large"
-                  onClick={onExit}
-                >
+                <button type="button" className="mr-exit mr-exit--large" onClick={onExit}>
                   leave
                 </button>
               </div>
@@ -532,12 +789,6 @@ export default function MrRobotGame({ onExit }) {
           </div>
         )}
       </div>
-
-      <div
-        className="mr-track"
-        ref={trackRef}
-        style={{ height: `${SCENES.length * TRACK_PER_SCENE}dvh` }}
-      />
     </section>
   )
 }
